@@ -51,6 +51,7 @@ const Store = (() => {
         subs.add(s); queueMicrotask(() => subs.has(s) && s.run());
         return () => subs.delete(s);
       },
+      async health() { return null; },
       async get(c, id) { return all(c)[id] || null; },
       async write(ops) { ops.forEach(o => write(...o)); new Set(ops.map(o => o[0])).forEach(emit); }
     };
@@ -69,7 +70,9 @@ const Store = (() => {
       if (/permission-denied/.test(c)) return fail('La base refuse l’accès. Vérifie que les règles de firestore.rules sont publiées.');
       return fail('Erreur Firebase : ' + (c || e.message));
     };
-    const guard = f => async (...a) => { try { return await f(...a); } catch (e) { throw say(e); } };
+    // Sans base créée, Firestore attend sans fin : on coupe après 10 s pour pouvoir prévenir
+    const limit = p => Promise.race([p, new Promise((_, ko) => setTimeout(() => ko(Object.assign(fail('Pas enregistré : la base ne répond pas.'), {base: true})), 10000))]);
+    const guard = f => async (...a) => { try { return await f(...a); } catch (e) { throw e.friendly ? e : say(e); } };
     return {
       mode: 'firebase',
       async start(cb) { F.onAuthStateChanged(auth, u => { const r = u && roleOf((u.email || '').split('@')[0]); if (u && !r) F.signOut(auth); else cb(r || null); }); },
@@ -82,12 +85,25 @@ const Store = (() => {
       }),
       watch: (c, id, cb, err) => F.onSnapshot(id ? F.doc(db, c, id) : F.collection(db, c),
         s => cb(id ? (s.exists() ? s.data() : null) : s.docs.map(d => d.data())), e => err?.(say(e))),
-      get: guard(async (c, id) => { const s = await F.getDoc(F.doc(db, c, id)); return s.exists() ? s.data() : null; }),
+      get: guard(async (c, id) => { const s = await limit(F.getDoc(F.doc(db, c, id))); return s.exists() ? s.data() : null; }),
       write: guard(async ops => {
         const b = F.writeBatch(db);
         for (const [c, id, data, merge] of ops) data === null ? b.delete(F.doc(db, c, id)) : b.set(F.doc(db, c, id), data, {merge: !!merge});
-        await b.commit();
-      })
+        await limit(b.commit());
+      }),
+      /* Interroge la base directement pour dire ce qui bloque. Renvoie null si tout va bien. */
+      async health() {
+        const project = cfg.firebase.projectId, u = auth.currentUser; if (!u) return null;
+        let r;
+        try { r = await fetch(`https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents/puzzles?pageSize=1`, {headers: {Authorization: 'Bearer ' + await u.getIdToken()}}); }
+        catch { return {title: 'La base est injoignable', text: 'Vérifie ta connexion. Si elle marche, désactive ton bloqueur de publicité pour ce site : il coupe parfois Firebase.'}; }
+        if (r.ok) return null;
+        const m = (await r.json().catch(() => ({}))).error?.message || '';
+        if (r.status === 404 || /has not been used|is disabled|SERVICE_DISABLED/i.test(m)) return {title: 'La base n’est pas encore créée', text: 'Dans la console Firebase, ouvre « Firestore Database », crée la base « (default) » en mode production, puis publie les règles de firestore.rules.'};
+        if (r.status === 403) return {title: 'Les règles de la base bloquent l’accès', text: 'Dans la console Firebase, ouvre « Firestore Database », onglet « Règles », remplace tout par le contenu de firestore.rules, puis clique sur « Publier ».'};
+        if (r.status === 429) return {title: 'Quota gratuit du jour atteint', text: 'La base se débloque toute seule demain.'};
+        return {title: 'La base renvoie une erreur', text: 'Code ' + r.status + '. ' + m};
+      }
     };
   }
   return {open: () => cfg.firebase ? firebase() : Promise.resolve(local()), roleOf};
