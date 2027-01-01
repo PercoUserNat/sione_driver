@@ -1,0 +1,15 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function mail()    { return request.auth.token.email; }
+    function creator() { return request.auth != null && mail() == 'createur@motsdoux.example'; }
+    function member()  { return creator() || (request.auth != null && mail() == 'joueur@motsdoux.example'); }
+
+    // Brouillons avec les réponses : creator uniquement
+    match /drafts/{id}   { allow read, write: if creator(); }
+    // Grilles publiées, sans les réponses : le joueur lit, le creator écrit
+    match /puzzles/{id}  { allow read: if member(); allow write: if creator(); }
+    // Partie en cours : partagée entre les deux
+    match /progress/{id} { allow read, write: if member(); }
+  }
+}
