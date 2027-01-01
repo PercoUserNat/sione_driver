@@ -76,48 +76,43 @@
     return `<svg class="mini" viewBox="${(b.cols - m) / 2} ${(b.rows - m) / 2} ${m} ${m}" aria-hidden="true">${[...new Set(ws.flatMap(G.cellsOf))].map(k => { const [r, c] = k.split('_'); return `<rect x="${c - b.c0 + .06}" y="${r - b.r0 + .06}" width=".88" height=".88" rx=".16" class="${full.has(k) ? 'f' : ''}"/>`; }).join('')}</svg>`;
   }
 
-  /* Paysage en cinq plans qui glissent à des vitesses différentes */
-  const LAYERS = [['ciel', .5, 4], ['loin', .4, 9], ['falaises', .26, 16], ['eau', .14, 22], ['devant', 0, 34]];
-  const scenery = () => `<div class="scene" aria-hidden="true">${LAYERS.map(l => `<i style="background-image:url(assets/${l[0]}.webp)"></i>`).join('')}</div>`;
-  function parallax() {
-    const box = $('.scene'); if (!box || still) return;
-    let mx = 0, tick = 0;
-    const move = () => { tick = 0; const y = Math.min(scrollY, innerHeight); [...box.children].forEach((e, i) => e.style.transform = `translate3d(${-mx * LAYERS[i][2]}px,${y * LAYERS[i][1]}px,0)`); };
-    const ask = () => tick ||= requestAnimationFrame(move);
-    on(window, 'scroll', ask, {passive: true}); on(window, 'pointermove', e => { if (e.pointerType === 'mouse') { mx = e.clientX / innerWidth - .5; ask(); } }, {passive: true});
-    later(() => cancelAnimationFrame(tick));
+  /* Bandeau qui explique pourquoi la base ne répond pas */
+  async function health() {
+    const h = await store.health().catch(() => null), e = $('#health'); if (!e) return !h;
+    e.innerHTML = h ? `<h2>${esc(h.title)}</h2><p>${esc(h.text)}</p><button class="btn">Réessayer</button>` : ''; e.hidden = !h;
+    const b = $('button', e); if (b) b.onclick = () => { b.disabled = true; b.textContent = 'Vérification…'; health().then(ok => ok && route()); };
+    return !h;
   }
+  /* Bouton qui montre qu'il travaille */
+  async function busy(b, label, f) { const t = b.innerHTML; b.disabled = true; b.textContent = label; try { return await attempt(f); } finally { b.disabled = false; b.innerHTML = t; } }
 
   /* ---------- Connexion ---------- */
   function vLogin() {
-    mount('login', null, `<main class="login">${scenery()}
-      <section class="door"><div class="name"><h1>Kotoba</h1><span lang="ja" aria-hidden="true">言葉</span></div><p class="lead">Kotoba, « mot » en japonais. Des questions, un plateau, tes lettres.</p>
+    mount('login', null, `<main class="login"><div class="disc" lang="ja" aria-hidden="true">言葉</div>
+      <section class="door"><h1>Kotoba</h1><p class="lead">Kotoba, « mot » en japonais. Des questions, un plateau, tes lettres.</p>
       <form id="in"><label>Identifiant<input name="id" id="login-id" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label>Mot de passe<input name="pw" id="login-pw" type="password" autocomplete="current-password" required></label>
       <label class="see"><input type="checkbox" id="see"> Afficher le mot de passe</label>
       <p class="err" role="alert"></p><button class="btn main">Entrer</button></form>${demoNote()}</section></main>`);
-    parallax();
     $('#see').onchange = e => $('#login-pw').type = e.target.checked ? 'text' : 'password';
     $('#in').onsubmit = async e => {
       e.preventDefault(); const f = e.target, b = $('.btn', f); b.disabled = true; $('.err', f).textContent = '';
-      try { await store.login(f.elements.id.value.trim().toLowerCase(), f.elements.pw.value); }
+      try { await store.login(f.elements.id.value.trim().toLowerCase().split('@')[0], f.elements.pw.value); }
       catch (x) { if (!x.friendly) console.error(x); $('.err', f).textContent = x.friendly ? x.message : 'Connexion impossible. Recharge la page.'; b.disabled = false; }
     };
   }
 
   /* ---------- Accueil joueur ---------- */
   function vPlayer() {
-    mount('nuit', '<a href="#accueil" aria-current="page">Grilles</a>', `${scenery()}<section class="hero full"><h1 id="ht">Kotoba</h1><p id="hp"></p><div class="acts" id="ha"></div></section><section class="deep"><h2>Les grilles</h2><div id="list" class="list"></div>${demoNote()}</section>`);
-    parallax();
+    mount('nuit', '<a href="#accueil" aria-current="page">Grilles</a>', `<section class="home"><h1 id="ht">Grilles</h1><p id="hp">Chargement…</p><div id="health" class="health" role="alert" hidden></div><div id="list" class="list"></div>${demoNote()}</section>`);
+    health();
     let P = null, R = null;
     const draw = () => {
       if (!P || !R) return;
       const rows = P.sort((a, b) => b.at - a.at).map(p => { const g = R.find(x => x.v === p.salt) || {solved: {}}; return {p, g, n: Object.keys(g.solved).length}; });
       const open = rows.filter(x => x.n < x.p.words.length).length;
-      const nx = rows.find(x => x.n < x.p.words.length);
       $('#ht').textContent = !rows.length ? 'Aucune grille pour l’instant' : open ? s(open, 'grille') + ' à résoudre' : 'Tout est résolu';
       $('#hp').textContent = !rows.length ? 'La prochaine apparaîtra ici dès sa publication.' : 'Lis les questions, pose les lettres, valide tes mots.';
-      $('#ha').innerHTML = nx ? `<a class="btn main" href="#jouer-${esc(nx.p.id)}">${nx.n ? 'Continuer' : 'Jouer'} « ${esc(nx.p.title)} »</a>` : ''; if (rows.length) { $('#ha').insertAdjacentHTML('beforeend', '<button class="btn">Voir les grilles</button>'); $('#ha button').onclick = () => $('.deep').scrollIntoView({behavior: still ? 'auto' : 'smooth'}); }
       $('#list').innerHTML = rows.map(({p, g, n}) => `<a class="row" href="#jouer-${esc(p.id)}">${mini(p.words, p.size, g.solved)}<span><b>${esc(p.title)}</b><small>${n === p.words.length ? 'Terminée' : n ? n + ' sur ' + s(p.words.length, 'mot') : s(p.words.length, 'question')}</small></span><span class="btn ${n === p.words.length ? '' : 'main'}">${n === p.words.length ? 'Revoir' : n || Object.values(g.letters || {}).some(Boolean) ? 'Continuer' : 'Jouer'}</span></a>`).join('');
     };
     watch('puzzles', null, x => { P = x; draw(); }); watch('progress', null, x => { R = x; draw(); });
@@ -125,9 +120,10 @@
 
   /* ---------- Accueil creator ---------- */
   function vCreator() {
-    mount('nuit', '<a href="#accueil" aria-current="page">Mes grilles</a>', `${scenery()}<section class="hero"><h1>Mes grilles</h1><p>Écris les questions, place les réponses, publie. Le joueur la reçoit aussitôt.</p><div class="acts"><button class="btn main" id="new">Nouvelle grille</button><button class="btn" id="ex">Ajouter la grille d’exemple</button></div></section><section class="deep"><div id="list" class="list"></div>${demoNote()}</section>`);
-    parallax(); const make = d => attempt(async () => { await store.write([['drafts', d.id, d]]); location.hash = 'editer-' + d.id; });
-    $('#new').onclick = () => make(G.newDraft(10)); $('#ex').onclick = () => make(G.sample());
+    mount('nuit', '<a href="#accueil" aria-current="page">Mes grilles</a>', `<section class="home"><h1>Mes grilles</h1><p>Écris les questions, place les réponses, publie.</p><div id="health" class="health" role="alert" hidden></div><div class="acts big"><button class="btn main" id="new">Nouvelle grille</button><button class="btn" id="ex">Ajouter la grille d’exemple</button></div><div id="list" class="list"><p class="empty">Chargement…</p></div>${demoNote()}</section>`);
+    health();
+    const make = (b, d) => busy(b, 'Création…', async () => { try { await store.write([['drafts', d.id, d]]); } catch (e) { health(); throw e; } location.hash = 'editer-' + d.id; });
+    $('#new').onclick = e => make(e.currentTarget, G.newDraft(10)); $('#ex').onclick = e => make(e.currentTarget, G.sample());
     let D = null, R = null;
     const draw = () => {
       if (!D || !R) return;
@@ -173,7 +169,7 @@
         ${live ? '<div class="acts mid"><button class="btn main" id="gift">Offrir cette lettre</button></div>' : `<div class="rack">${['AZERTYUIOP', 'QSDFGHJKLM', 'WXCVBN'].map((l, i) => `<div>${[...l].map(x => `<button class="tile" data-l="${x}">${x}<s>${G.POINTS[x]}</s></button>`).join('')}${i === 2 ? `<button class="tile back" id="back" aria-label="Effacer">${icon('back')}</button>` : ''}</div>`).join('')}</div>
         <div class="acts mid"><button class="btn main" id="check">Valider le mot</button><button class="btn" id="checkall">Valider tout</button></div>`}</div>
       <ol class="qs" id="qs">${words.map(w => `<li><button data-w="${w.id}"><b class="num">${w.n}</b><span>${esc(w.q)}<small></small></span>${icon(w.d)}</button></li>`).join('')}</ol>
-      ${live ? '<div class="acts mid"><button class="btn" id="reset">Remettre la partie à zéro</button></div>' : ''}</section>${role === 'creator' ? '' : '<div class="sun" aria-hidden="true"></div><div class="branch side" aria-hidden="true"></div>'}`);
+      ${live ? '<div class="acts mid"><button class="btn" id="reset">Remettre la partie à zéro</button></div>' : ''}</section>${role === 'creator' ? '' : '<div class="sun" aria-hidden="true"></div>'}`);
     const cells = Object.fromEntries($$('.cell').map(b => [b.dataset.k, b])), say = m => $('#say').textContent = m;
     const curK = () => G.cellsOf(cur.w)[cur.i];
 
@@ -200,7 +196,9 @@
     const save = (patch, whole) => { if (!test) attempt(() => store.write([['progress', id, {v: P.salt, at: Date.now(), ...patch}, !whole]])); };
     const flush = () => { clearTimeout(timer); if (Object.keys(pend).length) { const p = pend; Object.assign(st.letters, p); pend = {}; save({letters: p}); } };
     leave = flush;
-    const go = (w, i) => { cur = {w, i: i ?? Math.max(0, G.cellsOf(w).findIndex(k => !letter(k)))}; say(''); draw(); };
+    const go = (w, i) => { cur = {w, i: i ?? Math.max(0, G.cellsOf(w).findIndex(k => !letter(k)))}; say(''); draw(); reveal(); };
+    // garde la case active visible au-dessus de la barre de jeu
+    const reveal = () => { const a = cells[curK()].getBoundingClientRect(), d = $('.dock').getBoundingClientRect().top; if (a.bottom > d - 6 && d < innerHeight) scrollBy({top: a.bottom - d + 60}); else if (a.top < 0) scrollBy({top: a.top - 60}); };
     function put(l) {
       if (live || st.solved[cur.w.id]) return;
       const ks = G.cellsOf(cur.w);
@@ -208,7 +206,7 @@
       if (locked(ks[cur.i]) && letter(ks[cur.i]) !== l) { let j = cur.i; while (j < ks.length && locked(ks[j])) j++; if (j === ks.length) return; cur.i = j; }
       const k = ks[cur.i];
       if (!locked(k)) { pend[k] = l; bad.delete(k); clearTimeout(timer); timer = setTimeout(flush, 700); }
-      if (cur.i < ks.length - 1) cur.i++; say(''); draw();
+      if (cur.i < ks.length - 1) cur.i++; say(''); draw(); reveal();
     }
     function erase() {
       if (live) return; const ks = G.cellsOf(cur.w);
@@ -293,10 +291,11 @@
     const D = await store.get('drafts', id); if (!D) return missing();
     if (hashNow() !== current) return;
     let sel = D.words.find(w => !G.blank(w)) || D.words[0] || null, ghostD = 'h', timer, dirty = false, drag = null;
-    mount('nuit', `<a href="#accueil">Mes grilles</a>${D.pub ? `<a href="#suivre-${esc(id)}">Suivre</a>` : ''}`, `<section class="edit">
+    mount('nuit', `<a href="#accueil">Mes grilles</a>${D.pub ? `<a href="#suivre-${esc(id)}">Suivre</a>` : ''}`, `<section class="edit" data-tab="q">
       <div class="head"><label class="title">Titre de la grille<input id="title" maxlength="60" value="${esc(D.title)}" placeholder="Sans titre"></label><p id="saved" role="status">Enregistré</p>
         <div class="acts"><button class="btn" id="test">Tester</button><button class="btn main" id="pub"></button></div></div>
-      <div class="cols"><div class="left"><div class="boardwrap"><div class="board big" id="board" tabindex="0" role="application" aria-label="Plateau. Flèches : déplacer le mot choisi. Espace : changer de sens. Suppr : retirer."></div></div>
+      <div class="tabs" role="group" aria-label="Partie à modifier"><button class="btn" data-go="q" aria-pressed="true">Questions</button><button class="btn" data-go="b" aria-pressed="false">Plateau</button></div>
+      <div class="cols"><div class="left"><div class="chips" id="chips"></div><div class="boardwrap"><div class="board big" id="board" tabindex="0" role="application" aria-label="Plateau. Flèches : déplacer le mot choisi. Espace : changer de sens. Suppr : retirer."></div></div>
         <p class="tip" id="tip"></p>
         <div class="acts"><button class="btn main" id="auto">Placer tous les mots</button><button class="btn" id="turn">Tourner le mot</button><button class="btn" id="clear">Vider le plateau</button>
         <label class="inl">Taille<select id="size">${[9, 11, 13, 15, 17, 19, 21].map(n => `<option value="${n}" ${n === D.size ? 'selected' : ''}>${n} × ${n}</option>`).join('')}</select></label></div></div>
@@ -306,7 +305,9 @@
     const board = $('#board'), words = () => D.words, idx = w => D.words.indexOf(w);
     let cells = [], ghost;
 
-    const persist = async () => { clearTimeout(timer); if (!dirty) return; dirty = false; D.at = Date.now(); const ok = await attempt(async () => { await store.write([['drafts', id, D]]); return true; }); const e = $('#saved'); if (e) e.textContent = ok ? 'Enregistré' : 'Non enregistré'; if (!ok) dirty = true; };
+    $$('[data-go]').forEach(b => b.onclick = () => { $('.edit').dataset.tab = b.dataset.go; $$('[data-go]').forEach(x => x.setAttribute('aria-pressed', x === b)); paint(); });
+    $('#chips').onclick = e => { const b = e.target.closest('button'); if (b) { sel = D.words[b.dataset.i]; ghostD = sel.d; paint(); } };
+    const persist = async () => { clearTimeout(timer); if (!dirty) return; dirty = false; D.at = Date.now(); const ok = await attempt(async () => { await store.write([['drafts', id, D]]); return true; }); const e = $('#saved'); if (e) { e.textContent = ok ? 'Enregistré' : 'Non enregistré, nouvel essai…'; e.classList.toggle('ko', !ok); }; if (!ok) { dirty = true; if ($('#saved') === e && e) timer = setTimeout(persist, 8000); } };
     leave = persist; on(window, 'pagehide', persist);
     const touch = () => { dirty = true; $('#saved').textContent = 'Enregistrement…'; clearTimeout(timer); timer = setTimeout(persist, 800); };
 
@@ -326,6 +327,7 @@
         st.classList.toggle('ko', bad.has(w.id) || n > D.size);
         const p = $('.place', li); p.disabled = n < 2 || n > D.size; p.textContent = G.placed(w) ? 'Retirer' : 'Placer';
       });
+      $('#chips').innerHTML = words().map((w, i) => { const a = G.norm(w.a); return a.length > 1 ? `<button data-i="${i}" class="${w === sel ? 'sel ' : ''}${bad.has(w.id) ? 'ko' : G.placed(w) ? 'in' : ''}" aria-pressed="${w === sel}">${i + 1}. ${a}</button>` : ''; }).join('');
       $('#n').textContent = D.words.length;
       $('#tip').textContent = !sel || G.norm(sel.a).length < 2 ? 'Écris une réponse, puis place-la sur le plateau.' : G.placed(sel) ? `Fais glisser ${G.norm(sel.a)} pour le déplacer.` : `Touche la case où ${G.norm(sel.a)} doit commencer.`;
       const same = D.pub && D.pub.sig === G.signature(D); $('#pub').textContent = !D.pub ? 'Publier' : 'Mettre à jour'; $('#pub').dataset.reset = D.pub && !same ? '1' : '';
@@ -422,14 +424,15 @@
     }
     $('#test').onclick = async () => { const p = problem(); if (p) return toast(p, true); await persist(); location.hash = 'tester-' + id; };
     async function publish(b) {
-      b.disabled = true;
+      const old = D.pub; let done = false; b.disabled = true; b.textContent = 'Publication…';
       await attempt(async () => {
         const sig = G.signature(D), keep = D.pub?.sig === sig, salt = keep ? D.pub.salt : G.uid(), P = await G.publish(D, salt);
         D.pub = {sig, salt, at: P.at}; D.at = P.at; clearTimeout(timer); dirty = false;
         await store.write([['drafts', id, D], ['puzzles', id, P], ...(keep ? [] : [['progress', id, G.newProgress(salt)]])]);
-        $('#saved').textContent = 'Enregistré'; paint(); toast('Publié. Le joueur peut y jouer.'); petals(30);
+        done = true; $('#saved').textContent = 'Enregistré'; toast('Publié. Le joueur peut y jouer.'); petals(30);
       });
-      b.disabled = false;
+      if (!done) { D.pub = old; touch(); }
+      b.disabled = false; if (b.isConnected) paint();
     }
     $('#pub').onclick = e => { const b = e.currentTarget, p = problem(); if (p) return toast(p, true); b.dataset.reset ? confirmBox('Mettre à jour la grille ?', 'Les réponses ou leur place ont changé : la partie du joueur repart de zéro.', 'Mettre à jour', () => publish(b)) : publish(b); };
     grid(); rows();
